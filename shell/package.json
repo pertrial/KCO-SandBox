@@ -1,0 +1,5 @@
+{
+  "name": "kco-sandbox-shell",
+  "private": true,
+  "main": "main.cjs"
+}
