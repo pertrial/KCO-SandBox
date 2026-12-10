@@ -1,7 +1,12 @@
 """Comprehensive full-stack E2E integration verification for kco-sandbox.
 
-Run with kcps-next Python environment:
-  D:/舰队collection/kcps-next/.venv/Scripts/python.exe D:/舰队collection/kco-sandbox/tests/verify_sandbox.py
+Usage (PowerShell):
+  $env:KCO_ROOT = "C:\\path\\to\\KCO"
+  $env:KCPS_DATA_DIR = "C:\\path\\to\\kcps-data"  # optional; enables OpenCV template matching
+  python tests/verify_sandbox.py
+
+Or via CLI flags:
+  python tests/verify_sandbox.py --kco-root "C:\\path\\to\\KCO" --kcps-data-dir "C:\\path\\to\\kcps-data"
 """
 
 from __future__ import annotations
@@ -33,10 +38,6 @@ if str(SDK_PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(SDK_PYTHON_DIR))
 
 from kco_sandbox_client import KcoSandboxController, KcoSandboxInstance  # noqa: E402
-
-DEFAULT_KCO_ROOT = Path(r"D:\舰队collection\KCO 0.2.3")
-KCPS_DATA_DIR = Path(r"D:\舰队collection\KanCollePlayerSimulatorKai\data")
-KCPS_IMAGES_DIR = KCPS_DATA_DIR / "images"
 
 ALL_DATA_SLICES = [
     "ships",
@@ -71,9 +72,17 @@ def parse_relaxed_json(text: str) -> Any:
     return json.loads(fixed)
 
 
-def load_kcps_assets() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    patterns_raw = parse_relaxed_json((KCPS_DATA_DIR / "patterns.json").read_text(encoding="utf-8-sig"))
-    points_raw = parse_relaxed_json((KCPS_DATA_DIR / "points.json").read_text(encoding="utf-8-sig"))
+def load_kcps_assets(
+    kcps_data_dir: Path,
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    patterns_path = kcps_data_dir / "patterns.json"
+    points_path = kcps_data_dir / "points.json"
+    if not patterns_path.is_file() or not points_path.is_file():
+        raise FileNotFoundError(
+            f"KCPS asset files (patterns.json / points.json) not found under: {kcps_data_dir}"
+        )
+    patterns_raw = parse_relaxed_json(patterns_path.read_text(encoding="utf-8-sig"))
+    points_raw = parse_relaxed_json(points_path.read_text(encoding="utf-8-sig"))
     patterns = {p["Name"]: p for p in patterns_raw}
     points = {p["Name"]: p for p in points_raw}
     return patterns, points
@@ -87,9 +96,13 @@ def decode_image(raw: bytes) -> np.ndarray:
     return img
 
 
-def compute_pattern_diff(frame_bgr: np.ndarray, pattern: dict[str, Any]) -> dict[str, Any]:
+def compute_pattern_diff(
+    frame_bgr: np.ndarray,
+    pattern: dict[str, Any],
+    kcps_images_dir: Path,
+) -> dict[str, Any]:
     """Compare live frame against KCPS template PNG (1200x720 alpha-masked or full-frame)."""
-    tpl_path = KCPS_IMAGES_DIR / pattern["Path"]
+    tpl_path = kcps_images_dir / pattern["Path"]
     tpl = cv2.imdecode(np.fromfile(str(tpl_path), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
     if tpl is None:
         raise FileNotFoundError(f"Template not found: {tpl_path}")
@@ -157,6 +170,7 @@ def click_point_5step(ctl: KcoSandboxController, point: dict[str, Any]) -> None:
 def wait_for_pattern(
     ctl: KcoSandboxController,
     pattern: dict[str, Any],
+    kcps_images_dir: Path,
     *,
     timeout_s: float = 25.0,
 ) -> tuple[bool, dict[str, Any], bytes]:
@@ -169,7 +183,32 @@ def wait_for_pattern(
             if raw:
                 last_bytes = raw
                 frame = decode_image(raw)
-                last_eval = compute_pattern_diff(frame, pattern)
+                last_eval = compute_pattern_diff(frame, pattern, kcps_images_dir)
+                if last_eval["matched"]:
+                    return True, last_eval, last_bytes
+        except Exception as exc:
+            last_eval = {"error": str(exc), "matched": False}
+        time.sleep(0.35)
+    return False, last_eval, last_bytes
+
+
+def wait_for_nonblank_frame(
+    ctl: KcoSandboxController,
+    *,
+    timeout_s: float = 25.0,
+    min_std: float = 15.0,
+) -> tuple[bool, dict[str, Any], bytes]:
+    deadline = time.time() + timeout_s
+    last_eval: dict[str, Any] = {}
+    last_bytes = b""
+    while time.time() < deadline:
+        try:
+            raw = ctl.capture(fmt="jpeg")
+            if raw:
+                last_bytes = raw
+                frame = decode_image(raw)
+                std_val = round(float(frame.std()), 2)
+                last_eval = {"std": std_val, "shape": list(frame.shape[:2]), "matched": std_val > min_std}
                 if last_eval["matched"]:
                     return True, last_eval, last_bytes
         except Exception as exc:
@@ -315,7 +354,8 @@ def ensure_account_ready(sb: KcoSandboxInstance) -> None:
 def probe_render_mode(
     kco_root: Path,
     mode_name: str,
-    pattern_gamestart: dict[str, Any],
+    pattern_gamestart: dict[str, Any] | None,
+    kcps_images_dir: Path | None,
     *,
     offscreen: bool,
     headless: bool,
@@ -332,7 +372,10 @@ def probe_render_mode(
         assert contract.get("ok") is True, f"[{mode_name}] contract.ok is not True: {contract}"
         assert st.get("backend", {}).get("ok") is True, f"[{mode_name}] backend.ok is not True: {st.get('backend')}"
         assert int((st.get("stageRect") or {}).get("width", 0)) >= 300, f"[{mode_name}] invalid stageRect: {st.get('stageRect')}"
-        matched, eval_gs, raw = wait_for_pattern(ctl, pattern_gamestart, timeout_s=25.0)
+        if pattern_gamestart is not None and kcps_images_dir is not None:
+            matched, eval_gs, raw = wait_for_pattern(ctl, pattern_gamestart, kcps_images_dir, timeout_s=25.0)
+        else:
+            matched, eval_gs, raw = wait_for_nonblank_frame(ctl, timeout_s=25.0)
         img = decode_image(raw) if raw else None
         std_val = round(float(img.std()), 2) if img is not None else 0.0
         return {
@@ -347,11 +390,25 @@ def probe_render_mode(
         }
 
 
-def run_all_suites(kco_root: Path) -> int:
-    patterns, points = load_kcps_assets()
-    p_gamestart = patterns["GameStart_Button_Normal"]
-    p_home = patterns["Home_SortieButton_Normal"]
-    p_sortie = patterns["Home_Sortie"]
+def run_all_suites(kco_root: Path, kcps_data_dir: Path | None = None) -> int:
+    patterns: dict[str, dict[str, Any]] | None = None
+    points: dict[str, dict[str, Any]] | None = None
+    kcps_images_dir: Path | None = None
+    p_gamestart: dict[str, Any] | None = None
+    p_home: dict[str, Any] | None = None
+    p_sortie: dict[str, Any] | None = None
+
+    if kcps_data_dir is not None:
+        patterns, points = load_kcps_assets(kcps_data_dir)
+        kcps_images_dir = kcps_data_dir / "images"
+        p_gamestart = patterns["GameStart_Button_Normal"]
+        p_home = patterns["Home_SortieButton_Normal"]
+        p_sortie = patterns["Home_Sortie"]
+    else:
+        print(
+            "[info] KCPS_DATA_DIR not set; running without external KCPS OpenCV templates (non-blank frame checks enabled).",
+            flush=True,
+        )
 
     results: list[SuiteResult] = []
     mode_reports: dict[str, dict[str, Any]] = {}
@@ -383,9 +440,13 @@ def run_all_suites(kco_root: Path) -> int:
     t2 = time.monotonic()
     primary_mode_kwargs: dict[str, bool] = {"offscreen": True, "headless": False}
     try:
-        off_report = probe_render_mode(kco_root, "offscreen", p_gamestart, offscreen=True, headless=False)
+        off_report = probe_render_mode(
+            kco_root, "offscreen", p_gamestart, kcps_images_dir, offscreen=True, headless=False
+        )
         mode_reports["offscreen"] = off_report
-        hdl_report = probe_render_mode(kco_root, "headless", p_gamestart, offscreen=False, headless=True)
+        hdl_report = probe_render_mode(
+            kco_root, "headless", p_gamestart, kcps_images_dir, offscreen=False, headless=True
+        )
         mode_reports["headless"] = hdl_report
 
         if not off_report["gamestart_matched"] and hdl_report["gamestart_matched"]:
@@ -421,9 +482,13 @@ def run_all_suites(kco_root: Path) -> int:
             # ----------------------------------------------------------
             t3 = time.monotonic()
             try:
-                # Match GameStart first so canvas is fully rendered, then verify JPEG & PNG captures
-                ok_gs, ev_gs, _ = wait_for_pattern(ctl, p_gamestart, timeout_s=25.0)
-                assert ok_gs, f"Failed to match GameStart_Button_Normal: {ev_gs}"
+                if p_gamestart is not None and kcps_images_dir is not None:
+                    # Match GameStart first so canvas is fully rendered, then verify JPEG & PNG captures
+                    ok_gs, ev_gs, _ = wait_for_pattern(ctl, p_gamestart, kcps_images_dir, timeout_s=25.0)
+                    assert ok_gs, f"Failed to match GameStart_Button_Normal: {ev_gs}"
+                else:
+                    ok_gs, ev_gs, _ = wait_for_nonblank_frame(ctl, timeout_s=25.0)
+                    assert ok_gs, f"Failed to capture non-blank initial frame: {ev_gs}"
 
                 # Verify JPEG 900x540 (with token)
                 jpg_bytes = ctl.capture(fmt="jpeg", include_token=True)
@@ -439,27 +504,51 @@ def run_all_suites(kco_root: Path) -> int:
                 assert img_p.shape[:2] == (720, 1200), f"Unexpected PNG shape: {img_p.shape}"
                 assert float(img_p.std()) > 15.0, f"PNG frame appears blank (std={img_p.std():.2f})"
 
-                # Click GameStart -> Home -> click Sortie -> Home_Sortie -> click Home -> Home
-                click_point_5step(ctl, points["GameStart_GameStartButton"])
-                ok_home1, ev_home1, _ = wait_for_pattern(ctl, p_home, timeout_s=25.0)
-                assert ok_home1, f"Failed to reach Home_SortieButton_Normal: {ev_home1}"
+                if (
+                    points is not None
+                    and p_home is not None
+                    and p_sortie is not None
+                    and kcps_images_dir is not None
+                ):
+                    # Click GameStart -> Home -> click Sortie -> Home_Sortie -> click Home -> Home
+                    click_point_5step(ctl, points["GameStart_GameStartButton"])
+                    ok_home1, ev_home1, _ = wait_for_pattern(ctl, p_home, kcps_images_dir, timeout_s=25.0)
+                    assert ok_home1, f"Failed to reach Home_SortieButton_Normal: {ev_home1}"
 
-                click_point_5step(ctl, points["Home_SortieButton"])
-                ok_sortie, ev_sortie, _ = wait_for_pattern(ctl, p_sortie, timeout_s=15.0)
-                assert ok_sortie, f"Failed to reach Home_Sortie: {ev_sortie}"
+                    click_point_5step(ctl, points["Home_SortieButton"])
+                    ok_sortie, ev_sortie, _ = wait_for_pattern(ctl, p_sortie, kcps_images_dir, timeout_s=15.0)
+                    assert ok_sortie, f"Failed to reach Home_Sortie: {ev_sortie}"
 
-                click_point_5step(ctl, points["Home_Menu_HomeButton"])
-                ok_home2, ev_home2, _ = wait_for_pattern(ctl, p_home, timeout_s=15.0)
-                assert ok_home2, f"Failed to return to Home_SortieButton_Normal: {ev_home2}"
+                    click_point_5step(ctl, points["Home_Menu_HomeButton"])
+                    ok_home2, ev_home2, _ = wait_for_pattern(ctl, p_home, kcps_images_dir, timeout_s=15.0)
+                    assert ok_home2, f"Failed to return to Home_SortieButton_Normal: {ev_home2}"
+
+                    suite3_detail = (
+                        f"JPEG 900x540 ({len(jpg_bytes)}B), PNG 1200x720 no-token ({len(raw_png_resp.content)}B); "
+                        f"corr(GS={ev_gs['corr']}, Home={ev_home1['corr']}, Sortie={ev_sortie['corr']}, BackHome={ev_home2['corr']})"
+                    )
+                else:
+                    # Without KCPS asset templates, click the standard GameStart coordinates to enter Home/port
+                    ctl.click(0.66, 0.72)
+                    deadline = time.time() + 20.0
+                    port_seen = False
+                    while time.time() < deadline:
+                        entries = ctl.get_trace().get("entries", [])
+                        if any(e.get("pathname") == "/kcsapi/api_port/port" for e in entries):
+                            port_seen = True
+                            break
+                        time.sleep(0.4)
+                    assert port_seen, "Clicked GameStart (0.66, 0.72) but /kcsapi/api_port/port was not observed"
+                    suite3_detail = (
+                        f"JPEG 900x540 ({len(jpg_bytes)}B), PNG 1200x720 no-token ({len(raw_png_resp.content)}B); "
+                        "click entered port (KCPS templates omitted)"
+                    )
 
                 record(
                     3,
                     "Visual Capture + Mouse + OpenCV Matching",
                     True,
-                    (
-                        f"JPEG 900x540 ({len(jpg_bytes)}B), PNG 1200x720 no-token ({len(raw_png_resp.content)}B); "
-                        f"corr(GS={ev_gs['corr']}, Home={ev_home1['corr']}, Sortie={ev_sortie['corr']}, BackHome={ev_home2['corr']})"
-                    ),
+                    suite3_detail,
                     t3,
                 )
             except Exception as exc:
@@ -665,14 +754,22 @@ def run_all_suites(kco_root: Path) -> int:
                 assert res_restored[0] == 12345, f"Expected restored fuel=12345, got {res_restored}"
 
                 # Verify stage reloaded cleanly to GameStart screen
-                ok_gs_reload, ev_gs_reload, _ = wait_for_pattern(ctl, p_gamestart, timeout_s=25.0)
-                assert ok_gs_reload, f"Stage did not reload cleanly to GameStart: {ev_gs_reload}"
+                if p_gamestart is not None and kcps_images_dir is not None:
+                    ok_gs_reload, ev_gs_reload, _ = wait_for_pattern(
+                        ctl, p_gamestart, kcps_images_dir, timeout_s=25.0
+                    )
+                    assert ok_gs_reload, f"Stage did not reload cleanly to GameStart: {ev_gs_reload}"
+                    reload_note = f"reloaded GameStart corr={ev_gs_reload['corr']}"
+                else:
+                    ok_gs_reload, ev_gs_reload, _ = wait_for_nonblank_frame(ctl, timeout_s=25.0)
+                    assert ok_gs_reload, f"Stage did not reload cleanly to non-blank frame: {ev_gs_reload}"
+                    reload_note = f"reloaded frame std={ev_gs_reload['std']}"
 
                 record(
                     7,
                     "Hot Snapshot Save & Restore",
                     True,
-                    f"fuel 12345->777->12345 without restarting PIDs ({srv_pid_before}/{brw_pid_before}); reloaded GameStart corr={ev_gs_reload['corr']}",
+                    f"fuel 12345->777->12345 without restarting PIDs ({srv_pid_before}/{brw_pid_before}); {reload_note}",
                     t7,
                 )
             except Exception as exc:
@@ -850,13 +947,13 @@ def run_all_suites(kco_root: Path) -> int:
         assert not src_diffs and not tools_diffs, f"KCO directory mutated! game/src={src_diffs}, tools={tools_diffs}"
         record(
             1,
-            "Zero-Pollution Snapshot (KCO 0.2.3)",
+            "Zero-Pollution Snapshot (KCO)",
             True,
             f"game/src ({post_src['file_count']} files) & tools ({post_tools['file_count']} files) untouched (0 changes)",
             t0,
         )
     except Exception as exc:
-        record(1, "Zero-Pollution Snapshot (KCO 0.2.3)", False, str(exc), t0)
+        record(1, "Zero-Pollution Snapshot (KCO)", False, str(exc), t0)
 
     # ------------------------------------------------------------------
     # Summary table
@@ -885,9 +982,25 @@ def run_all_suites(kco_root: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run full-stack E2E verification for kco-sandbox.")
-    parser.add_argument("--kco-root", default=str(DEFAULT_KCO_ROOT), help="Path to upstream KCO root directory")
+    parser.add_argument(
+        "--kco-root",
+        default=os.environ.get("KCO_ROOT", ""),
+        help="Path to upstream KCO root directory (or set KCO_ROOT env var)",
+    )
+    parser.add_argument(
+        "--kcps-data-dir",
+        default=os.environ.get("KCPS_DATA_DIR", ""),
+        help="Optional path to KCPS data directory containing patterns.json, points.json, and images/ (or set KCPS_DATA_DIR env var)",
+    )
     args = parser.parse_args()
-    return run_all_suites(Path(args.kco_root).resolve())
+    raw_kco_root = str(args.kco_root or "").strip()
+    if not raw_kco_root:
+        parser.error(
+            "KCO root directory is required. Pass --kco-root <path> or set the KCO_ROOT environment variable."
+        )
+    raw_kcps_data_dir = str(args.kcps_data_dir or "").strip()
+    kcps_data_path = Path(raw_kcps_data_dir).resolve() if raw_kcps_data_dir else None
+    return run_all_suites(Path(raw_kco_root).resolve(), kcps_data_dir=kcps_data_path)
 
 
 if __name__ == "__main__":

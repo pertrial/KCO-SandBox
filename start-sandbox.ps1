@@ -1,5 +1,5 @@
 param(
-  [string]$KcoRoot = $(if ($env:KCO_ROOT) { $env:KCO_ROOT } else { "D:\$([char]0x8230)$([char]0x961F)collection\KCO 0.2.3" }),
+  [string]$KcoRoot = $env:KCO_ROOT,
   [int]$GamePort = 3022,
   [int]$KcpsPort = 65511,
   [string]$Token = "",
@@ -260,7 +260,7 @@ if ($Stop) {
 }
 
 if ([string]::IsNullOrWhiteSpace($KcoRoot)) {
-  throw "KcoRoot cannot be empty."
+  throw "KCO root directory is required. Pass -KcoRoot <path> or set the KCO_ROOT environment variable (e.g. `$env:KCO_ROOT = 'C:\path\to\KCO')."
 }
 $ResolvedKcoRoot = [System.IO.Path]::GetFullPath($KcoRoot)
 if (-not (Test-Path -LiteralPath $ResolvedKcoRoot)) {

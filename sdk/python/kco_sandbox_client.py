@@ -27,7 +27,7 @@ from uuid import uuid4
 
 import httpx
 
-DEFAULT_KCO_ROOT = Path(r"D:\舰队collection\KCO 0.2.3")
+DEFAULT_KCO_ROOT: Path | None = None
 DEFAULT_SANDBOX_ROOT = Path(__file__).resolve().parents[2]
 
 _DEFAULT_VANILLA_MODS: dict[str, Any] = {
@@ -787,15 +787,20 @@ class KcoSandboxInstance:
         keep_work_dir: bool = False,
         http_timeout_seconds: float = 15.0,
     ) -> None:
-        resolved_kco = (
-            Path(kco_root)
-            if kco_root is not None
-            else Path(os.environ.get("KCO_ROOT") or DEFAULT_KCO_ROOT)
-        )
-        self._kco_root = resolved_kco.resolve()
-        self._sandbox_root = (
-            Path(sandbox_root).resolve() if sandbox_root is not None else DEFAULT_SANDBOX_ROOT
-        )
+        raw_kco = kco_root if kco_root is not None else os.environ.get("KCO_ROOT", "").strip()
+        if not raw_kco:
+            raise ValueError(
+                "kco_root is required. Pass kco_root=... explicitly or set the KCO_ROOT "
+                "environment variable to your upstream KCO directory."
+            )
+        self._kco_root = Path(raw_kco).resolve()
+        if sandbox_root is not None:
+            self._sandbox_root = Path(sandbox_root).resolve()
+        else:
+            env_sandbox_root = os.environ.get("KCO_SANDBOX_ROOT", "").strip()
+            self._sandbox_root = (
+                Path(env_sandbox_root).resolve() if env_sandbox_root else DEFAULT_SANDBOX_ROOT
+            )
         self._explicit_work_dir = Path(work_dir).resolve() if work_dir is not None else None
         self._owns_work_dir = work_dir is None
         self._work_dir: Path | None = self._explicit_work_dir

@@ -21,7 +21,13 @@ import { registerStateSeederRoutes } from "./state-seeder.js";
 installVirtualClock();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const kcoRoot = path.resolve(process.env.KCO_ROOT || "D:\\舰队collection\\KCO 0.2.3");
+const rawKcoRoot = process.env.KCO_ROOT?.trim();
+if (!rawKcoRoot) {
+  throw new Error(
+    "KCO_ROOT environment variable is required. Set KCO_ROOT to your upstream KCO directory (e.g. KCO_ROOT=C:\\path\\to\\KCO)."
+  );
+}
+const kcoRoot = path.resolve(rawKcoRoot);
 const kcoGameDir = path.join(kcoRoot, "game");
 const host = process.env.HOST || "127.0.0.1";
 const port = Number(process.env.PORT || 3022);
