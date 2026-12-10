@@ -67,7 +67,11 @@ async function main() {
     gameplayProfileMod,
     chsMod,
     poiStateMod,
-    serializersMod
+    serializersMod,
+    masterDataMod,
+    equipmentRulesMod,
+    localEquipRulesMod,
+    catalogMod
   ] = await Promise.all([
     importKcoModule("src/server/app.ts"),
     importKcoModule("src/state/save-slots.ts"),
@@ -76,7 +80,11 @@ async function main() {
     importKcoModule("src/master/gameplay-profile.ts"),
     importKcoModule("src/master/chs.ts"),
     importKcoModule("src/kcsapi/poi-state.ts"),
-    importKcoModule("src/kcsapi/serializers.ts")
+    importKcoModule("src/kcsapi/serializers.ts"),
+    importKcoModule("src/master/data.ts"),
+    importKcoModule("src/kcsapi/equipment-rules.ts"),
+    importKcoModule("src/master/local-equipment-rules.ts"),
+    importKcoModule("src/master/catalog.ts")
   ]);
 
   const loadedModules: LoadedKcoModules = {
@@ -169,6 +177,120 @@ async function main() {
     gameplayModFile,
     modPackRoot,
     shutterMod: { settingsPath: shutterSettingsPath }
+  });
+
+  // Compatibility shim for KanColle HTML5 slot_deprive & slotset_ex into SLOT_EX:
+  // 1) HTML5 client sends the exact sentinel api_set_idx="-1" (or api_unset_idx="-1") when
+  //    *_slot_kind="1", whereas upstream KCO 0.2.3 validates indices in 0..4 and ignores index
+  //    when kind==="extra". All other negative/invalid indices (-2, -99, etc.) are NOT rewritten
+  //    so KCO request validation rejects them normally.
+  // 2) Upstream KCO 0.2.3 ignores api_mst_equip_exslot (e.g. type 27 medium bulge) whenever
+  //    api_mst_equip_exslot_ship has an additive bonus entry (e.g. 268 北方迷彩), falsely rejecting
+  //    ships like 初月改二 (968) & 雪風改二 (656) that can normally equip type 27 in SLOT_EX.
+  //    We strictly enforce KCO's own validateSlotEquip(..., "normal") + workshop aircraft guard
+  //    so incompatible ship types/models are NEVER allowed into SLOT_EX.
+  const kcoMasterData = (masterDataMod.masterData ?? {}) as {
+    api_mst_equip_exslot?: number[];
+    api_mst_equip_exslot_ship?: Record<string, unknown>;
+    api_mst_slotitem?: Array<{ api_id: number; api_type: number[] }>;
+  };
+  const validateSlotEquip = equipmentRulesMod.validateSlotEquip as (
+    save: unknown,
+    manifest: unknown,
+    shipId: number,
+    slotIndex: number,
+    itemId: number,
+    targetSlot: "normal" | "extra"
+  ) => { ok: boolean; message?: string };
+  const isWorkshopLandAircraft = localEquipRulesMod.isWorkshopLandAircraft as (
+    shipMasterId: number,
+    slotMaster: unknown
+  ) => boolean;
+  const buildSlotMasters = catalogMod.buildSlotMasters as (
+    manifest: unknown
+  ) => Array<{ api_id: number; api_type: number[] }>;
+  const universalExslotTypes = new Set<number>(
+    (kcoMasterData.api_mst_equip_exslot ?? []).map((n) => Number(n))
+  );
+  const exslotShipOverrides = kcoMasterData.api_mst_equip_exslot_ship ?? {};
+  const slotMasterById = new Map<number, { api_id: number; api_type: number[] }>(
+    buildSlotMasters(resourceManifest).map((item) => [Number(item.api_id), item])
+  );
+
+  app.addHook("preHandler", async (request: any, reply: any) => {
+    const rawUrl = typeof request.url === "string" ? request.url : "";
+    const body = request.body;
+    if (!body || typeof body !== "object") return;
+    if (rawUrl.startsWith("/kcsapi/api_req_kaisou/slot_deprive")) {
+      // Strictly normalize ONLY the KanColle HTML5 sentinel "-1" for extra-slot kind "1".
+      if (
+        String(body.api_set_slot_kind ?? "").trim() === "1" &&
+        String(body.api_set_idx ?? "").trim() === "-1"
+      ) {
+        body.api_set_idx = "0";
+      }
+      if (
+        String(body.api_unset_slot_kind ?? "").trim() === "1" &&
+        String(body.api_unset_idx ?? "").trim() === "-1"
+      ) {
+        body.api_unset_idx = "0";
+      }
+      return;
+    }
+    if (rawUrl.startsWith("/kcsapi/api_req_kaisou/slotset_ex")) {
+      const shipId = Number(body.api_id);
+      const itemId = Number(body.api_item_id);
+      if (!Number.isInteger(shipId) || !Number.isInteger(itemId) || itemId <= 0) return;
+      const save = stateStoreProxy.getSave();
+      const target = save?.ships?.find((s: any) => s.id === shipId);
+      const slotItem = save?.slotItems?.find((e: any) => e.id === itemId);
+      if (!target || target.exSlotId < 0 || !slotItem) return;
+
+      // Let upstream KCO handler process any request that already passes normal extra-slot rules.
+      const extraValidation = validateSlotEquip(
+        save,
+        resourceManifest,
+        shipId,
+        0,
+        itemId,
+        "extra"
+      );
+      if (extraValidation.ok) return;
+
+      const slotMaster = slotMasterById.get(Number(slotItem.masterId));
+      const type2 = Number(slotMaster?.api_type?.[2] ?? 0);
+      if (
+        slotMaster &&
+        universalExslotTypes.has(type2) &&
+        Boolean(exslotShipOverrides[String(slotItem.masterId)]) &&
+        !isWorkshopLandAircraft(Number(target.masterId), slotMaster)
+      ) {
+        // Preserve full ship-type / ship-model / equipment qualification via KCO validateSlotEquip!
+        const normalValidation = validateSlotEquip(
+          save,
+          resourceManifest,
+          shipId,
+          0,
+          itemId,
+          "normal"
+        );
+        if (!normalValidation.ok) return;
+
+        const updatedShip = stateStoreProxy.equipExSlotItem(shipId, itemId);
+        if (updatedShip) {
+          const nextSave = stateStoreProxy.getSave();
+          const payload = {
+            api_result: 1,
+            api_result_msg: "成功",
+            api_data: (serializers as any).toShip(updatedShip, nextSave.slotItems)
+          };
+          if (responseFormat === "json") {
+            return reply.type("application/json; charset=utf-8").send(payload);
+          }
+          return reply.type("text/plain; charset=utf-8").send(`svdata=${JSON.stringify(payload)}`);
+        }
+      }
+    }
   });
 
   // Register director BEFORE kcpsBridge so kcpsBridge observes director-patched responses
