@@ -1,12 +1,23 @@
 # kco-sandbox —— 零侵入外部 KCO 测试沙盒
 
-`kco-sandbox` 是独立于上游 KCO（KanColle Offline）目录之外的外置自动化测试沙盒与控制平面，专为 `kcps-next` 及自动化脚本的端到端测试、确定性异常演练、快照回滚与多实例并行测试设计。
+`kco-sandbox` 是独立于上游 KCO（KanColle Offline）目录之外的外置自动化测试沙盒与控制平面，专为自动化脚本与 KCPS 生态的端到端测试、确定性异常演练、快照热回滚与多实例并行测试设计。
+
+> **免责声明**：本仓库**不包含任何游戏本体、游戏客户端脚本或美术/音频资源**，仅提供零侵入的外部启动壳层、控制平面与测试 SDK，**仅用于本地离线开发与自动化测试**。使用前需自行准备兼容的上游 KCO 目录。
 
 ---
 
-## 1. 架构概览（零侵入外置插件模式）
+## 1. 兼容性与前置要求
 
-`kco-sandbox` 对上游 `KCO_ROOT`（默认 `D:\舰队collection\KCO 0.2.3`）坚持 **零修改、零写入（Read-Only）** 原则：
+- **已验证兼容上游版本**：**KCO 0.2.3**（通过 `/__sandbox/contract` 运行时自检验证模块导出与 SQLite Schema 契约）。
+- **操作系统**：Windows 10 / 11（PowerShell 5.1 或 PowerShell 7+）。
+- **Node.js / Electron 运行时**：无需单独安装，启动器直接只读复用上游 `KCO_ROOT` 自带的 `runtime\node\node.exe`、`game\node_modules\tsx` 与 `tools\browser\node_modules\electron\dist\electron.exe`。
+- **Python SDK（可选）**：Python **3.11+**，依赖 `httpx>=0.27.0`；运行全量 E2E 验收脚本还需安装 `opencv-python` 与 `numpy`（可通过 `pip install -e ".[test]"` 安装）。
+
+---
+
+## 2. 架构概览（零侵入外置插件模式）
+
+`kco-sandbox` 对上游 `KCO_ROOT`（通过 `-KcoRoot` 参数或环境变量 `KCO_ROOT` 显式指定）坚持 **零修改、零写入（Read-Only）** 原则：
 
 ```text
 +-------------------------------------------------------------------+
@@ -23,7 +34,7 @@
 +---------|-----------------------------------|---------------------+
           v                                   v
 +-------------------------------------------------------------------+
-| 上游 KCO_ROOT (例如 D:\舰队collection\KCO 0.2.3) —— 严格零写入      |
+| 上游 KCO_ROOT (例如 C:\path\to\KCO) —— 严格零写入                   |
 |  - runtime\node\node.exe                                          |
 |  - game\src\* + game\node_modules\tsx                             |
 |  - tools\browser\node_modules\electron\dist\electron.exe          |
@@ -33,26 +44,29 @@
 
 核心特性：
 - **三隔离（Tri-Isolated）**：独立端口（`GamePort` / `KcpsPort`）、独立工作目录（存档副本 / 浏览器 Profile / Vanilla Mod 隔离配置 / 日志）、独立进程树 PID 管理，可同时运行多个沙盒互不冲突。
-- **纯净原版视觉与逻辑隔离**：启动器自动在 `WorkDir` 生成关闭魔改的 `shutter-settings.json`、`gameplay-mods.json` 与空 `mod-packs/`，确保游戏像素与原版舰 C 一致。
+- **纯净原版视觉与逻辑隔离**：启动器自动在 `WorkDir` 生成关闭魔改的 `shutter-settings.json`、`gameplay-mods.json` 与空 `mod-packs/`，确保游戏像素与原版一致。
 - **单端口统一入口**：所有后端 `/__sandbox/*` 控制接口均通过 `kcpsPort`（默认 `65511`）透明反向代理，外部测试仅需连接 `http://127.0.0.1:<KcpsPort>`。
 - **纯回环网络隔离**：Electron 壳层严格拦截非 `127.0.0.1` / `localhost` 的外部网络请求，并支持静默（mute）、无头（`-Headless`）与离屏渲染（`-Offscreen`）。
 
 ---
 
-## 2. 快速开始
+## 3. 快速开始
+
+启动前请先通过环境变量 `KCO_ROOT` 或命令行 `-KcoRoot` 指定上游 KCO 目录（未指定时会直接报错提示，不回退到任何硬编码路径）。
 
 ### 方式 A：双击一键启动
-直接双击仓库根目录下的 [`启动独立沙盒.cmd`](启动独立沙盒.cmd)，默认以 `-WaitReady` 启动日文原版沙盒，工作目录位于 `.runtime\default`。
+先在系统或当前终端配置环境变量 `KCO_ROOT`（例如 `C:\path\to\KCO`），再双击仓库根目录下的 [`启动独立沙盒.cmd`](启动独立沙盒.cmd)，默认以 `-WaitReady` 启动日文原版沙盒，工作目录位于 `.runtime\default`。
 
 ### 方式 B：PowerShell 命令行启动
 
 ```powershell
-# 默认启动（日文原版，等待舞台画布就绪）
+# 设置环境变量后启动（日文原版，等待舞台画布就绪）
+$env:KCO_ROOT = "C:\path\to\KCO"
 powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 -WaitReady
 
-# 指定自定义 KCO 路径、端口与鉴权 Token
+# 显式传入 -KcoRoot、端口与鉴权 Token
 powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 `
-  -KcoRoot "D:\舰队collection\KCO 0.2.3" `
+  -KcoRoot "C:\path\to\KCO" `
   -GamePort 3022 -KcpsPort 65511 -Token "my-secret" -WaitReady
 
 # 启用中文界面（默认日文原版）
@@ -64,11 +78,12 @@ powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 -Offscreen -WaitRea
 
 # 使用指定种子存档与独立工作目录（绝不修改 SeedDb 原文件）
 powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 `
+  -KcoRoot "C:\path\to\KCO" `
   -WorkDir ".\.runtime\exp-run" `
-  -SeedDb "D:\backups\my-seed.sqlite" `
+  -SeedDb "C:\path\to\backups\my-seed.sqlite" `
   -WaitReady
 
-# 停止沙盒（自动清理完整进程树）
+# 停止沙盒（自动清理完整进程树，停止时无需指定 KCO_ROOT）
 powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 -Stop
 # 若启动时指定了自定义 -WorkDir，停止时需传入相同的 -WorkDir
 powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 -Stop -WorkDir ".\.runtime\exp-run"
@@ -78,7 +93,7 @@ powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 -Stop -WorkDir ".\.
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-KcoRoot` | `$env:KCO_ROOT` 或 `D:\舰队collection\KCO 0.2.3` | 上游 KCO 目录（严格只读） |
+| `-KcoRoot` | `$env:KCO_ROOT`（必填） | 上游 KCO 目录（严格只读；未传入且环境变量未设置时报错退出） |
 | `-GamePort` | `3022` | 后端游戏服务监听端口 |
 | `-KcpsPort` | `65511` | Electron KCPS 终端与 `/__sandbox/*` 控制面端口 |
 | `-Token` | `""` | KCPS 协议鉴权 Token（留空则免鉴权） |
@@ -92,15 +107,15 @@ powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 -Stop -WorkDir ".\.
 
 ---
 
-## 3. 上游 KCO 升级指南
+## 4. 上游 KCO 升级指南
 
-当 KCO 发布新版本（例如 `D:\舰队collection\KCO 0.3.0`）时，**无需复制或修改新版本目录内的任何文件**：
+当前已验证兼容 **KCO 0.2.3**。当上游 KCO 发布新版本（例如 `C:\path\to\KCO-0.3.0`）时，**无需复制或修改新版本目录内的任何文件**：
 
 1. 通过 `-KcoRoot` 参数或环境变量 `KCO_ROOT` 指向新目录：
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 `
-     -KcoRoot "D:\舰队collection\KCO 0.3.0" `
-     -WorkDir ".\.runtime\kco-030-check" `
+     -KcoRoot "C:\path\to\KCO-0.3.0" `
+     -WorkDir ".\.runtime\kco-upgrade-check" `
      -WaitReady
    ```
 2. 启动器会在启动摘要中自动打印 `Contract` 检查结果，也可直接请求契约接口核验导出模块与 SQLite Schema 兼容性：
@@ -111,11 +126,11 @@ powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 -Stop -WorkDir ".\.
 
 ---
 
-## 4. `/__sandbox/*` 与 KCPS 终端 HTTP API 速查表
+## 5. `/__sandbox/*` 与 KCPS 终端 HTTP API 速查表
 
 所有接口均可通过 `http://127.0.0.1:<KcpsPort>` 访问。`/__sandbox/*` 仅监听回环地址、无需 Token 且不受终端故障注入影响；标准 KCPS 接口在设置 `-Token` 时需附带 `?token=<Token>`。
 
-### 4.1 沙盒控制平面（`/__sandbox/*`）
+### 5.1 沙盒控制平面（`/__sandbox/*`）
 
 | 分类 | 方法 | 路径 | 请求体 / 查询参数 | 用途说明 |
 | --- | --- | --- | --- | --- |
@@ -148,34 +163,47 @@ powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 -Stop -WorkDir ".\.
 | 请求追踪 | `GET` | `/__sandbox/trace` | `?limit=&since=&prefix=`（可选） | 读取最近的 KCSAPI 请求/响应追踪记录 |
 | 请求追踪 | `DELETE` | `/__sandbox/trace` | — | 清空追踪缓冲区 |
 
-### 4.2 标准 KCPS 终端接口
+### 5.2 标准 KCPS 终端接口
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/hello`, `/version` | 终端存活探测与版本信息 |
 | `GET` | `/capture?format=jpeg\|png&width=&height=` | 截取游戏画布（默认 900x540 JPEG；PNG 默认 1200x720） |
 | `GET` | `/mouse?type=enter\|move\|down\|up\|leave&x=&y=` | 发送归一化 `[0, 1]` 舞台鼠标事件 |
-| `GET` | `/data?type=<slice>` | 读取 poi 兼容状态切片（如 `basic` / `ships` / `fleets` / `ndocks`） |
+| `GET` | `/data?type=<slice>` | 读取 poi 兼容状态切片（如 `basic` / `ships` / `fleets` / `repairs`） |
 | `GET` | `/response?type=<kcsapi_path>` | 读取最近一次指定 KCSAPI 响应体 |
 | `GET` | `/request?type=<kcsapi_path>` | 读取最近一次指定 KCSAPI 请求参数 |
 | `GET` | `/reload`（别名 `/refresh`, `/game/reload`） | 触发浏览器重载游戏页面 |
 
 ---
 
-## 5. Python SDK 快速示例
+## 6. Python SDK 安装与示例
 
-SDK 位于 [`sdk/python/kco_sandbox_client.py`](sdk/python/kco_sandbox_client.py)（依赖 Python 3.11+ 与 `httpx`）。
+### 6.1 安装方式
+
+SDK 位于 [`sdk/python/kco_sandbox_client.py`](sdk/python/kco_sandbox_client.py)（依赖 Python 3.11+ 与 `httpx`），支持标准包安装与直接源码导入：
+
+```powershell
+# 推荐：以可编辑模式安装（支持直接定位仓库内 backend/ 与 shell/）
+pip install -e .
+
+# 如需同时安装 E2E 测试依赖（opencv-python / numpy）
+pip install -e ".[test]"
+
+# 或在其他 uv 项目中作为本地可编辑依赖添加
+uv add --editable C:\path\to\kco-sandbox
+```
+
+> 若使用非可编辑安装（wheel 复制到 `site-packages`），请通过 `sandbox_root=...` 或环境变量 `KCO_SANDBOX_ROOT` 指向本仓库根目录；若不安装，也可继续将 `sdk/python` 加入 `sys.path` 后直接 `import kco_sandbox_client`。
+
+### 6.2 使用示例
 
 ```python
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(r"D:\舰队collection\kco-sandbox\sdk\python")))
-
 from kco_sandbox_client import KcoSandboxInstance
 
+# 也可不传 kco_root，改为提前设置环境变量 KCO_ROOT
 with KcoSandboxInstance(
-    kco_root=r"D:\舰队collection\KCO 0.2.3",
+    kco_root=r"C:\path\to\KCO",
     chs_enabled=False,
     headless=True,
 ) as sb:
@@ -221,3 +249,23 @@ with KcoSandboxController("http://127.0.0.1:65511", token="") as ctl:
     print(ctl.status()["stageRect"])
     ctl.set_materials(fuel=50000, ammo=50000, steel=50000, bauxite=50000, instant_repair=200)
 ```
+
+---
+
+## 7. 端到端自检测试
+
+仓库自带全栈端到端验收脚本 [`tests/verify_sandbox.py`](tests/verify_sandbox.py)（共 9 个套件，覆盖零污染快照、双渲染模式启动、截图与鼠标交互、14 个 `/data` 切片与 trace、状态编辑、虚拟时钟、快照热回滚、双层故障注入及 PowerShell 启动器生命周期）：
+
+```powershell
+$env:KCO_ROOT = "C:\path\to\KCO"
+# 可选：提供 KCPS 模板数据目录（含 patterns.json、points.json 与 images/）以开启 OpenCV 模板匹配校验
+$env:KCPS_DATA_DIR = "C:\path\to\kcps-data"
+
+python tests/verify_sandbox.py
+```
+
+---
+
+## 8. 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
