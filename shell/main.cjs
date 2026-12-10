@@ -1,4 +1,4 @@
-// Standalone, zero-invasion Electron host for kco-sandbox.
+// Standalone, zero-invasion Electron host for KCO-SandBox.
 // Reuses KCO's bundled electron.exe binary, with zero dependency on KCO's tools/browser/* scripts.
 
 const path = require("node:path");

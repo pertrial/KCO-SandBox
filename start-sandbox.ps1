@@ -255,7 +255,7 @@ function Invoke-WithEnv {
 
 if ($Stop) {
   Stop-SandboxProcesses
-  Write-Output "kco-sandbox stopped (workDir: $ResolvedWorkDir)."
+  Write-Output "KCO-SandBox stopped (workDir: $ResolvedWorkDir)."
   exit 0
 }
 
@@ -422,7 +422,7 @@ if (-not $serverReady) {
   Stop-ProcessTree -TargetPid $serverProc.Id
   $errText = if (Test-Path -LiteralPath $ServerErrLog) { Get-Content -LiteralPath $ServerErrLog -Raw -Encoding UTF8 } else { "" }
   $outText = if (Test-Path -LiteralPath $ServerOutLog) { Get-Content -LiteralPath $ServerOutLog -Raw -Encoding UTF8 } else { "" }
-  throw "kco-sandbox backend failed to start on port $GamePort.`nSTDERR:`n$errText`nSTDOUT:`n$outText"
+  throw "KCO-SandBox backend failed to start on port $GamePort.`nSTDERR:`n$errText`nSTDOUT:`n$outText"
 }
 
 # Start external Electron shell (reuses KCO's electron.exe binary)
@@ -486,7 +486,7 @@ if ($WaitReady) {
     Stop-ProcessTree -TargetPid $serverProc.Id
     Remove-Item -LiteralPath $PidsFile -Force -ErrorAction SilentlyContinue
     $bErr = if (Test-Path -LiteralPath $BrowserErrLog) { Get-Content -LiteralPath $BrowserErrLog -Raw -Encoding UTF8 } else { "" }
-    throw "kco-sandbox Electron shell exited prematurely (exit code $($browserProc.ExitCode)).`n$bErr"
+    throw "KCO-SandBox Electron shell exited prematurely (exit code $($browserProc.ExitCode)).`n$bErr"
   }
   if (-not $bridgeReady) {
     Write-Warning "kcps-terminal started on port $KcpsPort, but game stage may still be loading."
@@ -516,7 +516,7 @@ if (-not [string]::IsNullOrWhiteSpace($WorkDir)) {
 
 $seedNote = if ($SeedSource) { " (seeded from $SeedSource)" } else { "" }
 
-Write-Output "kco-sandbox started (zero-write external mode):"
+Write-Output "KCO-SandBox started (zero-write external mode):"
 Write-Output "  KCO Root      : $ResolvedKcoRoot"
 Write-Output "  Work Dir      : $ResolvedWorkDir"
 Write-Output "  Sandbox DB    : $DbPath$seedNote"

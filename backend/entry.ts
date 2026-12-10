@@ -165,7 +165,7 @@ async function main() {
   if (testEventMode && stateStoreProxy.hasAccount()) {
     const activation = stateStoreProxy.setActiveEventArea(eventArea);
     if (!activation.ok) {
-      console.warn(`[kco-sandbox] Could not activate event area ${eventArea}: ${activation.error}`);
+      console.warn(`[KCO-SandBox] Could not activate event area ${eventArea}: ${activation.error}`);
     }
   }
 
@@ -456,15 +456,15 @@ async function main() {
 
   await app.listen({ port, host });
 
-  console.log(`[kco-sandbox] listening at http://${host}:${port}`);
-  console.log(`[kco-sandbox] KCO root: ${kcoRoot}`);
-  console.log(`[kco-sandbox] Work dir: ${workDir}`);
-  console.log(`[kco-sandbox] SQLite DB: ${databasePath}`);
-  console.log(`[kco-sandbox] CHS enabled: ${isChsEnabled()}`);
-  console.log(`[kco-sandbox] Local /local/kcps bridge mounted by sandbox: ${kcpsBridge.isLocalBridgeMounted()}`);
+  console.log(`[KCO-SandBox] listening at http://${host}:${port}`);
+  console.log(`[KCO-SandBox] KCO root: ${kcoRoot}`);
+  console.log(`[KCO-SandBox] Work dir: ${workDir}`);
+  console.log(`[KCO-SandBox] SQLite DB: ${databasePath}`);
+  console.log(`[KCO-SandBox] CHS enabled: ${isChsEnabled()}`);
+  console.log(`[KCO-SandBox] Local /local/kcps bridge mounted by sandbox: ${kcpsBridge.isLocalBridgeMounted()}`);
 }
 
 main().catch((error) => {
-  console.error("[kco-sandbox] Fatal startup error:", error);
+  console.error("[KCO-SandBox] Fatal startup error:", error);
   process.exit(1);
 });

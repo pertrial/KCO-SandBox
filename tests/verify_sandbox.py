@@ -1,4 +1,4 @@
-"""Comprehensive full-stack E2E integration verification for kco-sandbox.
+"""Comprehensive full-stack E2E integration verification for KCO-SandBox.
 
 Usage (PowerShell):
   $env:KCO_ROOT = "C:\\path\\to\\KCO"
@@ -839,7 +839,7 @@ def run_all_suites(kco_root: Path, kcps_data_dir: Path | None = None) -> int:
     # Suite 9: PowerShell Launcher Lifecycle (start-sandbox.ps1)
     # ------------------------------------------------------------------
     t9 = time.monotonic()
-    ps_work_dir = Path(tempfile.mkdtemp(prefix="kco-sandbox-ps1-")).resolve()
+    ps_work_dir = Path(tempfile.mkdtemp(prefix="KCO-SandBox-ps1-")).resolve()
     ps_script = SANDBOX_ROOT / "start-sandbox.ps1"
     ps_started = False
     try:
@@ -981,7 +981,7 @@ def run_all_suites(kco_root: Path, kcps_data_dir: Path | None = None) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run full-stack E2E verification for kco-sandbox.")
+    parser = argparse.ArgumentParser(description="Run full-stack E2E verification for KCO-SandBox.")
     parser.add_argument(
         "--kco-root",
         default=os.environ.get("KCO_ROOT", ""),

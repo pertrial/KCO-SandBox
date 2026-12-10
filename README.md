@@ -1,6 +1,6 @@
-# kco-sandbox —— 零侵入外部 KCO 测试沙盒
+# KCO-SandBox —— 零侵入外部 KCO 测试沙盒
 
-`kco-sandbox` 是独立于上游 KCO（KanColle Offline）目录之外的外置自动化测试沙盒与控制平面，专为自动化脚本与 KCPS 生态的端到端测试、确定性异常演练、快照热回滚与多实例并行测试设计。
+`KCO-SandBox` 是独立于上游 KCO（KanColle Offline）目录之外的外置自动化测试沙盒与控制平面，专为自动化脚本与 KCPS 生态的端到端测试、确定性异常演练、快照热回滚与多实例并行测试设计。
 
 > **免责声明**：本仓库**不包含任何游戏本体、游戏客户端脚本或美术/音频资源**，仅提供零侵入的外部启动壳层、控制平面与测试 SDK，**仅用于本地离线开发与自动化测试**。使用前需自行准备兼容的上游 KCO 目录。
 
@@ -17,11 +17,11 @@
 
 ## 2. 架构概览（零侵入外置插件模式）
 
-`kco-sandbox` 对上游 `KCO_ROOT`（通过 `-KcoRoot` 参数或环境变量 `KCO_ROOT` 显式指定）坚持 **零修改、零写入（Read-Only）** 原则：
+`KCO-SandBox` 对上游 `KCO_ROOT`（通过 `-KcoRoot` 参数或环境变量 `KCO_ROOT` 显式指定）坚持 **零修改、零写入（Read-Only）** 原则：
 
 ```text
 +-------------------------------------------------------------------+
-| kco-sandbox/ (本仓库，所有运行时文件均写入 .runtime/ 或临时目录)    |
+| KCO-SandBox/ (本仓库，所有运行时文件均写入 .runtime/ 或临时目录)    |
 |                                                                   |
 |  start-sandbox.ps1 / 启动独立沙盒.cmd / sdk/python/               |
 |         |                                   |                     |
@@ -122,7 +122,7 @@ powershell -ExecutionPolicy Bypass -File .\start-sandbox.ps1 -Stop -WorkDir ".\.
    ```powershell
    Invoke-RestMethod http://127.0.0.1:65511/__sandbox/contract | ConvertTo-Json -Depth 5
    ```
-3. 确认返回 `ok: true` 且 `missingExports` / `missingTables` / `missingColumns` 均为空数组，即可安全切换；若出现缺失字段，仅需在 `kco-sandbox/backend/` 中做兼容适配，上游 KCO 目录保持零侵入。
+3. 确认返回 `ok: true` 且 `missingExports` / `missingTables` / `missingColumns` 均为空数组，即可安全切换；若出现缺失字段，仅需在 `KCO-SandBox/backend/` 中做兼容适配，上游 KCO 目录保持零侵入。
 
 ---
 
@@ -191,7 +191,7 @@ pip install -e .
 pip install -e ".[test]"
 
 # 或在其他 uv 项目中作为本地可编辑依赖添加
-uv add --editable C:\path\to\kco-sandbox
+uv add --editable C:\path\to\KCO-SandBox
 ```
 
 > 若使用非可编辑安装（wheel 复制到 `site-packages`），请通过 `sandbox_root=...` 或环境变量 `KCO_SANDBOX_ROOT` 指向本仓库根目录；若不安装，也可继续将 `sdk/python` 加入 `sys.path` 后直接 `import kco_sandbox_client`。

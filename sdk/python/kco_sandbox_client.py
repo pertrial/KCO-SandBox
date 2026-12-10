@@ -1,4 +1,4 @@
-"""Standalone Python SDK for kco-sandbox (zero-write external KCO test sandbox).
+"""Standalone Python SDK for KCO-SandBox (zero-write external KCO test sandbox).
 
 Provides:
 - ``KcoSandboxInstance``: Context manager for tri-isolated sandbox runs (free ports,
@@ -58,7 +58,7 @@ class SandboxApiError(RuntimeError):
         self.method = method
         self.path = path
         self.body = body
-        super().__init__(f"kco-sandbox {method} {path} returned HTTP {status_code}: {body[:300]}")
+        super().__init__(f"KCO-SandBox {method} {path} returned HTTP {status_code}: {body[:300]}")
 
 
 @dataclass(frozen=True)
@@ -153,7 +153,7 @@ def _drop_none(mapping: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class KcoSandboxController:
-    """Typed HTTP client for the kco-sandbox control plane and KCPS terminal APIs.
+    """Typed HTTP client for the KCO-SandBox control plane and KCPS terminal APIs.
 
     All requests talk to the Electron shell's local HTTP server (``kcps_port``),
     which serves ``/__sandbox/status``, ``/__sandbox/fault``, ``/__sandbox/reload``,
@@ -763,7 +763,7 @@ class KcoSandboxController:
 
 
 class KcoSandboxInstance:
-    """Tri-isolated kco-sandbox lifecycle manager (context manager).
+    """Tri-isolated KCO-SandBox lifecycle manager (context manager).
 
     Spawns the external ``backend/entry.ts`` and ``shell/main.cjs`` against any
     upstream KCO directory using free local ports, an isolated working directory,
@@ -925,7 +925,7 @@ class KcoSandboxInstance:
         electron_exe = self._resolve_electron_exe()
 
         if self._work_dir is None:
-            self._work_dir = Path(tempfile.mkdtemp(prefix="kco-sandbox-")).resolve()
+            self._work_dir = Path(tempfile.mkdtemp(prefix="KCO-SandBox-")).resolve()
         if _is_path_inside(self._work_dir, self._kco_root):
             raise ValueError(
                 f"Refusing to place work_dir inside kco_root (zero-write guarantee): {self._work_dir}"
@@ -1035,7 +1035,7 @@ class KcoSandboxInstance:
             )
             self.stop()
             raise RuntimeError(
-                f"kco-sandbox backend failed to start on port {game_port}:\n{log_tail}"
+                f"KCO-SandBox backend failed to start on port {game_port}:\n{log_tail}"
             )
 
         browser_env = dict(os.environ)
@@ -1095,7 +1095,7 @@ class KcoSandboxInstance:
             )
             self.stop()
             raise RuntimeError(
-                f"kco-sandbox Electron shell failed readiness on port {kcps_port}:\n{log_tail}"
+                f"KCO-SandBox Electron shell failed readiness on port {kcps_port}:\n{log_tail}"
             )
 
         self.info = SandboxInstanceInfo(

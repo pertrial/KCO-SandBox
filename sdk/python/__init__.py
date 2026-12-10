@@ -1,4 +1,4 @@
-"""kco-sandbox Python SDK package."""
+"""KCO-SandBox Python SDK package."""
 
 from .kco_sandbox_client import (
     DEFAULT_KCO_ROOT,
